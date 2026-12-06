@@ -21,13 +21,11 @@
 
 #include <clocale>
 #include <csignal>
-#include <cstring>
 #include <exception>
 #include <format>
 #include <print>
 #include <string>
 #include <string_view>
-
 #include "app.hpp"
 #include "config.hpp"
 #include "http.hpp"

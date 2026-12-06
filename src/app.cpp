@@ -18,9 +18,7 @@
    along with raspdash.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #include <config.h>
-
 #include "app.hpp"
-
 #include <algorithm>
 #include <csignal>
 #include <cstdlib>
@@ -28,13 +26,11 @@
 #include <print>
 #include <stdexcept>
 #include <thread>
-
 #include "tui.hpp"
 
 namespace
 {
 volatile std::sig_atomic_t quit_signal = 0;
-
 extern "C" void
 on_signal (int)
 {
@@ -46,8 +42,7 @@ App::App (const Config &cfg) : cfg_ (cfg)
 {
     const toml::table &app = cfg.section ("app");
     rotate_ = std::chrono::seconds (app["rotate_seconds"].value_or (60));
-    pause_after_key_
-        = std::chrono::seconds (app["pause_after_key_seconds"].value_or (120));
+    pause_after_key_ = std::chrono::seconds (app["pause_after_key_seconds"].value_or (120));
     allow_quit_ = app["allow_quit"].value_or (true);
     clock_format_ = app["clock_format"].value_or<std::string> ("%a %d %b  %H:%M");
     show_ip_ = app["show_ip"].value_or (true);
@@ -55,7 +50,6 @@ App::App (const Config &cfg) : cfg_ (cfg)
     if (icons != "nerd" && icons != "unicode")
         throw std::runtime_error ("[app] icons must be \"nerd\" or \"unicode\"");
     tui::set_nerd_icons (icons == "nerd");
-
     std::string cache = app["cache_dir"].value_or<std::string> ("");
     if (cache.empty ())
         {
