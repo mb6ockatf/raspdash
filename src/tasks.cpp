@@ -22,23 +22,15 @@
 #include "tasks.hpp"
 
 #include <algorithm>
-#include <cerrno>
-#include <cstdio>
-#include <cstring>
 #include <format>
-#include <fstream>
 #include <map>
-#include <sstream>
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
 #include "app.hpp"
+#include "files.hpp"
 #include "http.hpp"
 #include "modules.hpp"
 
@@ -268,43 +260,7 @@ write_token_file (const fs::path &path, const Token &token)
     j["expires_at"] = duration_cast<seconds> (
                           token.expires_at.time_since_epoch ()).count ();
     j["scope"] = std::string (scope);
-    std::string body = j.dump (2) + "\n";
-
-    if (path.has_parent_path ())
-        fs::create_directories (path.parent_path ());
-    fs::path tmp = path;
-    tmp += ".tmp";
-    ::unlink (tmp.c_str ());
-    int fd = ::open (tmp.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
-                     0600);
-    if (fd < 0)
-        throw std::runtime_error (std::format ("{}: {}", tmp.string (),
-                                               std::strerror (errno)));
-    std::size_t done = 0;
-    while (done < body.size ())
-        {
-            ssize_t n = ::write (fd, body.data () + done, body.size () - done);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                {
-                    int e = errno;
-                    ::close (fd);
-                    ::unlink (tmp.c_str ());
-                    throw std::runtime_error (std::format ("{}: {}",
-                                                           tmp.string (),
-                                                           std::strerror (e)));
-                }
-            done += static_cast<std::size_t> (n);
-        }
-    if (::fsync (fd) != 0 || ::close (fd) != 0
-            || ::rename (tmp.c_str (), path.c_str ()) != 0)
-        {
-            int e = errno;
-            ::unlink (tmp.c_str ());
-            throw std::runtime_error (std::format ("{}: {}", path.string (),
-                                                   std::strerror (e)));
-        }
+    files::replace (path, j.dump (2) + "\n", true);
 }
 
 std::string
@@ -362,13 +318,7 @@ random_token (std::size_t nbytes)
 std::string
 read_file (const fs::path &path)
 {
-    std::ifstream in (path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error (std::format ("cannot read {}",
-                                               path.string ()));
-    std::ostringstream ss;
-    ss << in.rdbuf ();
-    return ss.str ();
+    return files::read_regular (path).body;
 }
 
 std::string

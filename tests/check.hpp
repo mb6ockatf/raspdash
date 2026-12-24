@@ -19,13 +19,14 @@
 
 #pragma once
 
-#include <cstdlib>
 #include <exception>
-#include <fstream>
+#include <filesystem>
 #include <print>
 #include <source_location>
-#include <sstream>
+#include <stdexcept>
 #include <string>
+
+#include "files.hpp"
 
 namespace check
 {
@@ -46,18 +47,11 @@ expect (bool ok, const char *what,
 inline std::string
 data (const std::string &name)
 {
-    const char *srcdir = std::getenv ("srcdir");
-    std::string path = std::string (srcdir ? srcdir : ".") + "/tests/data/"
-                       + name;
-    std::ifstream in (path, std::ios::binary);
-    if (!in)
-        {
-            std::println (stderr, "cannot open {}", path);
-            std::exit (99);
-        }
-    std::ostringstream ss;
-    ss << in.rdbuf ();
-    return ss.str ();
+    namespace fs = std::filesystem;
+    if (name.empty () || name == "." || name == ".." || name.contains ('/'))
+        throw std::invalid_argument ("invalid fixture name");
+    auto dir = fs::path (__FILE__).parent_path () / "data";
+    return files::read_regular (dir / name).body;
 }
 
 template <typename F>

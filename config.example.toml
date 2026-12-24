@@ -54,7 +54,7 @@ user = ""               # login name on that machine
 [[machines.hosts]]
 name = "router"
 kind = "keenetic"
-address = "192.168.1.1"
+address = "192.168.1.1"  # HTTPS by default. Use a name covered by the router certificate.
 credentials = "secrets/keenetic.toml"   # login = "...", password = "..."
 
 [uptime]

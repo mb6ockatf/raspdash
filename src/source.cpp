@@ -20,13 +20,12 @@
 #include <config.h>
 
 #include "source.hpp"
+#include "files.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <exception>
-#include <fstream>
-#include <sstream>
-#include <unistd.h>
+#include <utility>
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
@@ -61,25 +60,13 @@ Source::cache_put (std::string_view key, std::string_view body) const
 {
     if (cache_dir_.empty ())
         return;
-    std::error_code ec;
-    fs::create_directories (cache_dir_, ec);
-    fs::path final_path = cache_path (key);
-    fs::path tmp = final_path;
-    tmp += ".tmp" + std::to_string (::getpid ());
-    {
-        std::ofstream out (tmp, std::ios::binary | std::ios::trunc);
-        if (!out)
-            return;
-        out.write (body.data (), static_cast<std::streamsize> (body.size ()));
-        if (!out)
-            {
-                fs::remove (tmp, ec);
-                return;
-            }
-    }
-    fs::rename (tmp, final_path, ec);
-    if (ec)
-        fs::remove (tmp, ec);
+    try
+        {
+            files::replace (cache_path (key), body, false);
+        }
+    catch (const std::system_error &)
+        {
+        }
 }
 
 std::optional<Source::Cached>
@@ -87,17 +74,15 @@ Source::cache_get (std::string_view key) const
 {
     if (cache_dir_.empty ())
         return std::nullopt;
-    fs::path p = cache_path (key);
-    std::error_code ec;
-    auto mtime = fs::last_write_time (p, ec);
-    if (ec)
-        return std::nullopt;
-    std::ifstream in (p, std::ios::binary);
-    if (!in)
-        return std::nullopt;
-    std::ostringstream ss;
-    ss << in.rdbuf ();
-    return Cached{ss.str (), std::chrono::clock_cast<util::Clock> (mtime)};
+    try
+        {
+            auto entry = files::read_regular (cache_path (key));
+            return Cached{std::move (entry.body), entry.modified};
+        }
+    catch (const std::system_error &)
+        {
+            return std::nullopt;
+        }
 }
 
 Source::Source (std::string name, std::chrono::seconds interval,

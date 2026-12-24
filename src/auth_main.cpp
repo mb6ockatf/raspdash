@@ -307,6 +307,12 @@ authorize (const fs::path &client_file, const fs::path &token_file, int port,
     tasks::ClientSecret cs
         = tasks::parse_client_secret (tasks::read_file (client_file));
 
+    auto destination = fs::symlink_status (token_file);
+    if (fs::exists (destination)
+            && (!fs::is_regular_file (destination)
+                || fs::equivalent (client_file, token_file)))
+        throw std::runtime_error ("use a separate regular file for the token");
+
     Fd listener (::socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
     if (listener.get () < 0)
         throw sys_error ("socket");

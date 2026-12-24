@@ -65,6 +65,8 @@ Stats parse_stats (std::string_view text);
 Stats parse_keenetic (std::string_view system_json,
                       std::string_view version_json = {});
 
+std::string keenetic_base (std::string_view address);
+
 std::string keenetic_password (std::string_view login, std::string_view realm,
                                std::string_view password,
                                std::string_view challenge);

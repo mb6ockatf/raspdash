@@ -21,6 +21,10 @@ Requirements
 A C++23 compiler (GCC 14 or later) is required, plus ncursesw, libcurl,
 OpenSSL's libcrypto and nlohmann-json.
 
+The bundled toml++ header is from the v3.5.2 release. Local changes
+remove a pragma example and mark two parameter packs [[maybe_unused]]
+for instantiations with no arguments.
+
 Building and installing
 -----------------------
 

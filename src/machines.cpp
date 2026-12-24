@@ -258,6 +258,26 @@ sha256_hex (std::string_view data)
 }
 
 std::string
+keenetic_base (std::string_view address)
+{
+    address = util::trim (address);
+    std::string_view scheme = "https";
+    if (auto separator = address.find ("://"); separator != std::string_view::npos)
+        {
+            scheme = address.substr (0, separator);
+            if (scheme != "https" && scheme != "http")
+                throw std::runtime_error ("router: expected an HTTPS or HTTP address");
+            address.remove_prefix (separator + 3);
+        }
+    if (address.ends_with ('/'))
+        address.remove_suffix (1);
+    if (address.empty () || address.find_first_of ("/?#@\\") != std::string_view::npos
+            || address.contains ('\0'))
+        throw std::runtime_error ("router: expected a host and optional port");
+    return std::format ("{}://{}", scheme, address);
+}
+
+std::string
 keenetic_password (std::string_view login, std::string_view realm,
                    std::string_view password, std::string_view challenge)
 {
@@ -317,19 +337,18 @@ find_program (const std::string &name)
     throw std::runtime_error (std::format ("cannot run {}: {}", name,
                                            std::strerror (ENOENT)));
 }
-}
-
-CommandResult
-run_command (const std::vector<std::string> &argv, std::string_view input,
-             milliseconds timeout)
+struct CommandPipes
 {
-    if (argv.empty ())
-        throw std::runtime_error ("run_command: empty argv");
+    Fd input, output, error;
+};
 
-    Fd in_r, in_w, out_r, out_w, err_r, err_w;
-    make_pipe (in_r, in_w);
-    make_pipe (out_r, out_w);
-    make_pipe (err_r, err_w);
+pid_t
+start_command (const std::vector<std::string> &argv, CommandPipes &pipes)
+{
+    Fd in_r, out_w, err_w;
+    make_pipe (in_r, pipes.input);
+    make_pipe (pipes.output, out_w);
+    make_pipe (pipes.error, err_w);
 
     std::string program = find_program (argv[0]);
     std::vector<char *> cargv;
@@ -372,75 +391,78 @@ run_command (const std::vector<std::string> &argv, std::string_view input,
     err_w.reset ();
     for (int fd :
             {
-                in_w.fd, out_r.fd, err_r.fd
+                pipes.input.fd, pipes.output.fd, pipes.error.fd
             })
         ::fcntl (fd, F_SETFL, ::fcntl (fd, F_GETFL) | O_NONBLOCK);
 
-    CommandResult res;
-    std::size_t written = 0;
-    if (input.empty ())
-        in_w.reset ();
-    auto deadline = steady_clock::now () + timeout;
+    return pid;
+}
 
-    while (in_w.fd >= 0 || out_r.fd >= 0 || err_r.fd >= 0)
+void
+read_output (Fd &source, std::string &destination)
+{
+    char buffer[4096];
+    ssize_t count = ::read (source.fd, buffer, sizeof buffer);
+    if (count > 0)
+        destination.append (buffer, static_cast<std::size_t> (count));
+    else if (count == 0 || (errno != EAGAIN && errno != EINTR))
+        source.reset ();
+}
+
+void
+write_input (Fd &destination, std::string_view &input)
+{
+    ssize_t count = ::write (destination.fd, input.data (), input.size ());
+    if (count > 0)
+        input.remove_prefix (static_cast<std::size_t> (count));
+    if (input.empty () || (count < 0 && errno != EAGAIN && errno != EINTR))
+        destination.reset ();
+}
+
+void
+transfer_command (CommandPipes &pipes, std::string_view input,
+                  steady_clock::time_point deadline, CommandResult &result)
+{
+    if (input.empty ())
+        pipes.input.reset ();
+    while (pipes.input.fd >= 0 || pipes.output.fd >= 0 || pipes.error.fd >= 0)
         {
-            auto left = duration_cast<milliseconds> (deadline
-                        - steady_clock::now ());
+            auto left = duration_cast<milliseconds> (deadline - steady_clock::now ());
             if (left <= 0ms)
                 {
-                    res.timed_out = true;
-                    break;
+                    result.timed_out = true;
+                    return;
                 }
-            pollfd fds[3];
-            int n = 0;
-            if (in_w.fd >= 0)
-                fds[n++] = {in_w.fd, POLLOUT, 0};
-            if (out_r.fd >= 0)
-                fds[n++] = {out_r.fd, POLLIN, 0};
-            if (err_r.fd >= 0)
-                fds[n++] = {err_r.fd, POLLIN, 0};
-            int pr = ::poll (fds, static_cast<nfds_t> (n),
-                             static_cast<int> (left.count ()));
-            if (pr < 0 && errno != EINTR)
+            pollfd fds[] = {{pipes.input.fd, POLLOUT, 0},
+                {pipes.output.fd, POLLIN, 0},
+                {pipes.error.fd, POLLIN, 0}
+            };
+            int ready = ::poll (fds, std::size (fds), static_cast<int> (left.count ()));
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready < 0)
                 break;
-            for (int i = 0; i < n && pr > 0; ++i)
-                {
-                    if (!fds[i].revents)
-                        continue;
-                    if (fds[i].fd == in_w.fd)
-                        {
-                            ssize_t w = ::write (in_w.fd, input.data () + written,
-                                                 input.size () - written);
-                            if (w > 0)
-                                written += static_cast<std::size_t> (w);
-
-                            if ((w < 0 && errno != EAGAIN && errno != EINTR)
-                                    || written >= input.size ())
-                                in_w.reset ();
-                        }
-                    else
-                        {
-                            Fd &src = fds[i].fd == out_r.fd ? out_r : err_r;
-                            std::string &dst = fds[i].fd == out_r.fd ? res.out : res.err;
-                            char buf[4096];
-                            ssize_t r = ::read (src.fd, buf, sizeof buf);
-                            if (r > 0)
-                                dst.append (buf, static_cast<std::size_t> (r));
-                            else if (r == 0 || (errno != EAGAIN && errno != EINTR))
-                                src.reset ();
-                        }
-                }
+            if (fds[0].revents)
+                write_input (pipes.input, input);
+            if (fds[1].revents)
+                read_output (pipes.output, result.out);
+            if (fds[2].revents)
+                read_output (pipes.error, result.err);
         }
+}
 
+void
+wait_command (pid_t pid, steady_clock::time_point deadline, CommandResult &res)
+{
     int wst = 0;
 
     while (!res.timed_out)
         {
-            pid_t w = ::waitpid (pid, &wst, WNOHANG);
-            if (w == pid)
+            pid_t waited = ::waitpid (pid, &wst, WNOHANG);
+            if (waited == pid)
                 break;
-            if (w < 0 && errno != EINTR)
-                return res;
+            if (waited < 0 && errno != EINTR)
+                return;
             if (steady_clock::now () >= deadline)
                 res.timed_out = true;
             else
@@ -451,11 +473,27 @@ run_command (const std::vector<std::string> &argv, std::string_view input,
             ::kill (pid, SIGKILL);
             while (::waitpid (pid, &wst, 0) < 0 && errno == EINTR)
                 ;
-            return res;
+            return;
         }
-    if (!res.timed_out && WIFEXITED (wst))
+    if (WIFEXITED (wst))
         res.status = WEXITSTATUS (wst);
-    return res;
+}
+
+}
+
+CommandResult
+run_command (const std::vector<std::string> &argv, std::string_view input,
+             milliseconds timeout)
+{
+    if (argv.empty ())
+        throw std::runtime_error ("run_command: empty argv");
+    CommandPipes pipes;
+    pid_t pid = start_command (argv, pipes);
+    CommandResult result;
+    auto deadline = steady_clock::now () + timeout;
+    transfer_command (pipes, input, deadline, result);
+    wait_command (pid, deadline, result);
+    return result;
 }
 
 namespace
@@ -631,8 +669,7 @@ private:
     Stats
     fetch_keenetic ()
     {
-        std::string base = cfg_.address.find ("://") == std::string::npos
-                           ? "http://" + cfg_.address : cfg_.address;
+        std::string base = keenetic_base (cfg_.address);
         if (auto body = rci (base, "/rci/show/system"))
             return parse_keenetic (*body, rci (base, "/rci/show/version")
                                    .value_or (""));
@@ -658,7 +695,7 @@ private:
         if (cookie_.empty ())
             return std::nullopt;
         http::Request req{base + path, "GET", cookie_header (), {},
-                          seconds{8}, true};
+                          seconds{8}, true, false};
         http::Response r = http::perform (req);
         if (r.status == 401)
             return std::nullopt;
@@ -695,7 +732,7 @@ private:
         std::string password = cred["password"].value_or<std::string> ("");
 
         cookie_.clear ();
-        http::Request req{base + "/auth", "GET", {}, {}, seconds{8}, true};
+        http::Request req{base + "/auth", "GET", {}, {}, seconds{8}, true, false};
         http::Response r = http::perform (req);
         if (auto sc = r.header ("set-cookie"))
             cookie_ = sc->substr (0, sc->find (';'));
@@ -716,7 +753,7 @@ private:
         http::Fields h = cookie_header ();
         h.emplace_back ("Content-Type", "application/json");
         http::Request post{base + "/auth", "POST", std::move (h), body.dump (),
-                           seconds{8}, true};
+                           seconds{8}, true, false};
         http::Response pr = http::perform (post);
         if (auto sc = pr.header ("set-cookie"))
             cookie_ = sc->substr (0, sc->find (';'));
@@ -907,6 +944,114 @@ private:
                   tui::attr (role));
     }
 
+    static tui::Role
+    row_color (bool failing, tui::Role color)
+    {
+        return failing ? tui::DIM : color;
+    }
+
+    static void
+    processor_rows (std::vector<Row> &rows, const tui::Rect &in,
+                    const Snapshot &snapshot, seconds interval, bool failing)
+    {
+        const Stats &stats = snapshot.stats;
+        if (stats.cpu_pct)
+            {
+                double fraction = *stats.cpu_pct / 100.0;
+                rows.push_back ({2, 0, 1, [&stats, in, failing, fraction] (int row, int)
+                {
+                    gauge_row (in, row, label ("\uF2DB", "CPU"), fraction, std::format ("{:.0f}%", *stats.cpu_pct),
+                               row_color (failing, tui::level (fraction)));
+                }
+                                });
+            }
+        if (snapshot.cpu_history.size () >= 2)
+            rows.push_back ({3, 6, 2, [&snapshot, in, failing, interval] (int row, int height)
+            {
+                draw_history (in, row, height, snapshot.cpu_history,
+                              interval, row_color (failing, tui::SERIES1));
+            }, 10
+                        });
+        if (stats.load1)
+            rows.push_back ({4, 4, 1, [&stats, in, failing] (int row, int)
+            {
+                std::string line = std::format ("{:.2f} {:.2f} {:.2f}", *stats.load1,
+                                                stats.load5.value_or (0),
+                                                stats.load15.value_or (0));
+                if (stats.ncpu > 0)
+                    line += std::format ("  ({} cpu)", stats.ncpu);
+                double fraction = stats.ncpu > 0 ? *stats.load1 / stats.ncpu : 0;
+                tui::put (row, in.x, label ("\uF0E4", "load"), tui::attr (tui::DIM), label_w);
+                tui::put (row, in.x + label_w, tui::fit (line, in.w - label_w),
+                          tui::attr (row_color (failing, tui::level (fraction, 0.8, 1.5))));
+            }
+                        });
+    }
+
+    static void
+    resource_rows (std::vector<Row> &rows, const tui::Rect &in,
+                   const Stats &stats, bool failing)
+    {
+        if (stats.mem_total && stats.mem_avail && *stats.mem_total > 0)
+            {
+                std::uint64_t used = *stats.mem_total - std::min (*stats.mem_avail,
+                                     *stats.mem_total);
+                double fraction = static_cast<double> (used) / *stats.mem_total;
+                rows.push_back ({5, 1, 1, [&stats, in, failing, fraction, used] (int row, int)
+                {
+                    gauge_row (in, row, label ("\U000F035B", "RAM"), fraction,
+                               std::format ("{}/{}", util::human_bytes (used),
+                                            util::human_bytes (*stats.mem_total)),
+                               row_color (failing, tui::level (fraction, 0.8, 0.92)));
+                }
+                                });
+            }
+        if (stats.swap_total && *stats.swap_total > 0)
+            {
+                std::uint64_t used = stats.swap_used.value_or (0);
+                double fraction = static_cast<double> (used) / *stats.swap_total;
+                rows.push_back ({6, 7, 1, [&stats, in, failing, fraction, used] (int row, int)
+                {
+                    gauge_row (in, row, label ("\uF0EC", "swap"), fraction,
+                               std::format ("{}/{}", util::human_bytes (used),
+                                            util::human_bytes (*stats.swap_total)),
+                               row_color (failing, tui::level (fraction, 0.5, 0.8)));
+                }
+                                });
+            }
+        if (stats.disk_total && stats.disk_used && *stats.disk_total > 0)
+            {
+                double fraction = static_cast<double> (*stats.disk_used) / *stats.disk_total;
+                rows.push_back ({7, 5, 1, [&stats, in, failing, fraction] (int row, int)
+                {
+                    gauge_row (in, row, label ("\uF0A0", "disk"), fraction,
+                               std::format ("{}/{}", util::human_bytes (*stats.disk_used),
+                                            util::human_bytes (*stats.disk_total)),
+                               row_color (failing, tui::level (fraction, 0.85, 0.95)));
+                }
+                                });
+            }
+        if (!stats.temps.empty ())
+            rows.push_back ({8, 2, 1, [&stats, in, failing] (int row, int)
+            {
+                draw_temps (in, row, stats.temps, failing);
+            }
+                        });
+        if (stats.battery_pct)
+            rows.push_back ({9, 8, 1, [&stats, in, failing] (int row, int)
+            {
+                double fraction = *stats.battery_pct / 100.0;
+                std::string value = std::format ("{}%", *stats.battery_pct);
+                if (!stats.battery_status.empty ())
+                    value += " " + stats.battery_status;
+                tui::Role color = fraction < 0.15 ? tui::BAD : fraction < 0.3 ? tui::WARN : tui::GOOD;
+                gauge_row (in, row, label (fraction > 0.85 ? "\uF240" : fraction > 0.6 ? "\uF241"
+                                           : fraction > 0.35 ? "\uF242" : fraction > 0.1 ? "\uF243"
+                                           : "\uF244", "bat"), fraction, value, row_color (failing, color));
+            }
+                        });
+    }
+
     void
     draw_card (const tui::Rect &r, const Card &card, util::TimePoint now)
     {
@@ -969,11 +1114,6 @@ private:
 
         const Stats &s = snap->stats;
 
-        auto role = [failing] (tui::Role r)
-        {
-            return failing ? tui::DIM : r;
-        };
-
         rows.push_back ({1, 3, 1, [&, in] (int y, int)
         {
             std::string line = where;
@@ -985,95 +1125,8 @@ private:
         }
                         });
 
-        if (s.cpu_pct)
-            {
-                double f = *s.cpu_pct / 100.0;
-                rows.push_back ({2, 0, 1, [&, in, f] (int y, int)
-                {
-                    gauge_row (in, y, label ("\uF2DB", "CPU"), f, std::format ("{:.0f}%", *s.cpu_pct),
-                               role (tui::level (f)));
-                }
-                                });
-            }
-        if (snap->cpu_history.size () >= 2)
-            rows.push_back ({3, 6, 2, [&, in] (int y, int h)
-            {
-                draw_history (in, y, h, snap->cpu_history,
-                              card.src->config ().interval, role (tui::SERIES1));
-            }, 10
-                        });
-        if (s.load1)
-            rows.push_back ({4, 4, 1, [&, in] (int y, int)
-            {
-                std::string line = std::format ("{:.2f} {:.2f} {:.2f}", *s.load1,
-                                                s.load5.value_or (0),
-                                                s.load15.value_or (0));
-                if (s.ncpu > 0)
-                    line += std::format ("  ({} cpu)", s.ncpu);
-                double f = s.ncpu > 0 ? *s.load1 / s.ncpu : 0;
-                tui::put (y, in.x, label ("\uF0E4", "load"), tui::attr (tui::DIM), label_w);
-                tui::put (y, in.x + label_w, tui::fit (line, in.w - label_w),
-                          tui::attr (role (tui::level (f, 0.8, 1.5))));
-            }
-                        });
-        if (s.mem_total && s.mem_avail && *s.mem_total > 0)
-            {
-                std::uint64_t used = *s.mem_total - std::min (*s.mem_avail,
-                                     *s.mem_total);
-                double f = static_cast<double> (used) / *s.mem_total;
-                rows.push_back ({5, 1, 1, [&, in, f, used] (int y, int)
-                {
-                    gauge_row (in, y, label ("\U000F035B", "RAM"), f,
-                               std::format ("{}/{}", util::human_bytes (used),
-                                            util::human_bytes (*s.mem_total)),
-                               role (tui::level (f, 0.8, 0.92)));
-                }
-                                });
-            }
-        if (s.swap_total && *s.swap_total > 0)
-            {
-                std::uint64_t used = s.swap_used.value_or (0);
-                double f = static_cast<double> (used) / *s.swap_total;
-                rows.push_back ({6, 7, 1, [&, in, f, used] (int y, int)
-                {
-                    gauge_row (in, y, label ("\uF0EC", "swap"), f,
-                               std::format ("{}/{}", util::human_bytes (used),
-                                            util::human_bytes (*s.swap_total)),
-                               role (tui::level (f, 0.5, 0.8)));
-                }
-                                });
-            }
-        if (s.disk_total && s.disk_used && *s.disk_total > 0)
-            {
-                double f = static_cast<double> (*s.disk_used) / *s.disk_total;
-                rows.push_back ({7, 5, 1, [&, in, f] (int y, int)
-                {
-                    gauge_row (in, y, label ("\uF0A0", "disk"), f,
-                               std::format ("{}/{}", util::human_bytes (*s.disk_used),
-                                            util::human_bytes (*s.disk_total)),
-                               role (tui::level (f, 0.85, 0.95)));
-                }
-                                });
-            }
-        if (!s.temps.empty ())
-            rows.push_back ({8, 2, 1, [&, in] (int y, int)
-            {
-                draw_temps (in, y, s.temps, failing);
-            }
-                        });
-        if (s.battery_pct)
-            rows.push_back ({9, 8, 1, [&, in] (int y, int)
-            {
-                double f = *s.battery_pct / 100.0;
-                std::string v = std::format ("{}%", *s.battery_pct);
-                if (!s.battery_status.empty ())
-                    v += " " + s.battery_status;
-                tui::Role r = f < 0.15 ? tui::BAD : f < 0.3 ? tui::WARN : tui::GOOD;
-                gauge_row (in, y, label (f > 0.85 ? "\uF240" : f > 0.6 ? "\uF241"
-                                         : f > 0.35 ? "\uF242" : f > 0.1 ? "\uF243"
-                                         : "\uF244", "bat"), f, v, role (r));
-            }
-                        });
+        processor_rows (rows, in, *snap, card.src->config ().interval, failing);
+        resource_rows (rows, in, s, failing);
         render_rows (in, rows);
     }
 

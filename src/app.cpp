@@ -55,9 +55,9 @@ App::App (const Config &cfg) : cfg_ (cfg)
         {
             const char *xdg = std::getenv ("XDG_CACHE_HOME");
             const char *home = std::getenv ("HOME");
-            if (xdg && *xdg)
+            if (xdg && *xdg == '/')
                 cache = std::string (xdg) + "/raspdash";
-            else if (home && *home)
+            else if (home && *home == '/')
                 cache = std::string (home) + "/.cache/raspdash";
         }
     else
