@@ -39,6 +39,7 @@ struct Request
     std::string body;
     std::chrono::seconds timeout{20};
     bool direct = false;
+    bool follow_redirects = true;
 };
 
 struct Response

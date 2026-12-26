@@ -69,12 +69,6 @@ normalize (HostHistory &host, const Settings &settings)
                       merged.end () - static_cast<std::ptrdiff_t> (settings.keep));
     host.boots = std::move (merged);
 }
-
-bool
-is_router (std::string_view kind)
-{
-    return kind == "keenetic";
-}
 }
 
 bool
@@ -120,7 +114,7 @@ all_boots (const History &history)
     std::vector<Boot> boots;
     for (const auto &[name, host] : history)
         for (util::TimePoint at : host.boots)
-            boots.push_back ({name, at, is_router (host.kind), host.battery});
+            boots.push_back ({name, at, host.kind == "keenetic", host.battery});
     std::ranges::sort (boots, {}, &Boot::at);
     return boots;
 }

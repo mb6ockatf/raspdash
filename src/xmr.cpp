@@ -926,6 +926,15 @@ private:
             return;
         const std::vector<markets::Point> &points = current->value;
         markets::Statistics stats = markets::statistics (points);
+        draw_chart_summary (inside, stats);
+        int plot_height = inside.h - 2 - (failing ? 1 : 0);
+        if (plot_height >= 2)
+            draw_price_plot (inside, points, stats, plot_height);
+    }
+
+    static void
+    draw_chart_summary (const tui::Rect &inside, const markets::Statistics &stats)
+    {
         int decimals = 2;
         double change = stats.last - stats.open;
         int column = inside.x + 1;
@@ -943,10 +952,12 @@ private:
         int summary_width = tui::width (summary);
         if (inside.right () - summary_width - 1 > column + 2)
             tui::put (inside.y, inside.right () - summary_width - 1, summary, tui::attr (tui::DIM));
+    }
 
-        int plot_height = inside.h - 2 - (failing ? 1 : 0);
-        if (plot_height < 2)
-            return;
+    void
+    draw_price_plot (const tui::Rect &inside, const std::vector<markets::Point> &points,
+                     const markets::Statistics &stats, int plot_height) const
+    {
         markets::Axis axis = markets::nice_axis (stats.low, stats.high,
                              std::clamp (plot_height / 2 + 1, 2, 7));
         int label_decimals = std::max (axis.decimals, 0);
@@ -1125,21 +1136,7 @@ private:
     {
         if (!node_)
             {
-                tui::Rect inside = tui::frame (cell, std::string (tui::icon ("\U000F048B", "")) +
-                                               (tui::nerd_icons () ? " " : "") + "Own node");
-                if (inside.empty ())
-                    return;
-                Lines lines (inside, 0);
-                lines.text ("No Monero node configured.", tui::attr (tui::DIM));
-                lines.skip ();
-                lines.text ("Run monerod with RPC on the LAN, for example:", tui::attr (tui::NORMAL));
-                lines.text ("  monerod --rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc",
-                            tui::attr (tui::ACCENT));
-                lines.text ("then add to config.toml:", tui::attr (tui::NORMAL));
-                lines.text ("  [xmr]", tui::attr (tui::ACCENT));
-                lines.text ("  node = \"http://192.168.1.10:18081\"", tui::attr (tui::ACCENT));
-                lines.skip ();
-                lines.text ("See 'info raspdash XMR' for details.", tui::attr (tui::DIM));
+                draw_node_setup (cell);
                 return;
             }
         auto state = node_->node.get ();
@@ -1151,7 +1148,36 @@ private:
         bool failing = show_failure (inside, *node_, state != nullptr);
         if (!state)
             return;
-        const NodeInfo &node = state->info;
+        int row = draw_node_sync (inside, *state);
+        tui::Rect body{row, inside.x, inside.bottom () - row - (failing ? 1 : 0), inside.w};
+        if (!body.empty ())
+            draw_node_details (body, state->info, now);
+    }
+
+    static void
+    draw_node_setup (const tui::Rect &cell)
+    {
+        tui::Rect inside = tui::frame (cell, std::string (tui::icon ("\U000F048B", "")) +
+                                       (tui::nerd_icons () ? " " : "") + "Own node");
+        if (inside.empty ())
+            return;
+        Lines lines (inside, 0);
+        lines.text ("No Monero node configured.", tui::attr (tui::DIM));
+        lines.skip ();
+        lines.text ("Run monerod with RPC on the LAN, for example:", tui::attr (tui::NORMAL));
+        lines.text ("  monerod --rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc",
+                    tui::attr (tui::ACCENT));
+        lines.text ("then add to config.toml:", tui::attr (tui::NORMAL));
+        lines.text ("  [xmr]", tui::attr (tui::ACCENT));
+        lines.text ("  node = \"http://192.168.1.10:18081\"", tui::attr (tui::ACCENT));
+        lines.skip ();
+        lines.text ("See 'info raspdash XMR' for details.", tui::attr (tui::DIM));
+    }
+
+    int
+    draw_node_sync (const tui::Rect &inside, const NodeState &state) const
+    {
+        const NodeInfo &node = state.info;
         double fraction = sync_fraction (node);
         std::uint64_t target = std::max (node.target_height, node.height);
         std::uint64_t behind = target - node.height;
@@ -1174,11 +1200,11 @@ private:
                                               markets::format_price (static_cast<double> (target), 0),
                                               markets::format_price (static_cast<double> (behind), 0)),
                                  tui::attr (tui::NORMAL));
-        if (behind && state->blocks_per_second && *state->blocks_per_second > 0)
+        if (behind && state.blocks_per_second && *state.blocks_per_second > 0)
             status.emplace_back (std::format (" · {:.1f} blocks/s · ETA {}",
-                                              *state->blocks_per_second,
+                                              *state.blocks_per_second,
                                               format_duration (seconds{static_cast<long long> (
-                                                      static_cast<double> (behind) / *state->blocks_per_second)})),
+                                                      static_cast<double> (behind) / *state.blocks_per_second)})),
                                  tui::attr (tui::DIM));
         if (auto chain = chain_.info.get (); chain && !behind)
             {
@@ -1193,10 +1219,12 @@ private:
                         tui::attr (fraction >= 1 ? tui::GOOD : tui::WARN));
         if (row < inside.bottom ())
             ++row;
+        return row;
+    }
 
-        tui::Rect body{row, inside.x, inside.bottom () - row - (failing ? 1 : 0), inside.w};
-        if (body.h <= 0)
-            return;
+    static void
+    draw_node_details (const tui::Rect &body, const NodeInfo &node, util::TimePoint now)
+    {
         int halves = body.w >= 70 ? 2 : 1;
         std::vector<tui::Rect> parts = body.columns (halves, 1);
         Lines left (parts[0], 14);

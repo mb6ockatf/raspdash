@@ -660,13 +660,13 @@ private:
                 if (has (p.cloud))
                     extras.push_back (std::format ("{}{:.0f}%",
                                                    tui::icon ("\uE33D ", "cloud "), p.cloud));
-                int x = in.x + tui::put (y, in.x, wind, tui::attr (tui::NORMAL), in.w);
+                int column = in.x + tui::put (y, in.x, wind, tui::attr (tui::NORMAL), in.w);
                 for (const std::string &e : extras)
                     {
                         int need = 3 + tui::width (e);
-                        if (x + need > in.right ())
+                        if (column + need > in.right ())
                             break;
-                        x += tui::put (y, x, "   " + e, tui::attr (tui::DIM));
+                        column += tui::put (y, column, "   " + e, tui::attr (tui::DIM));
                     }
                 ++y;
             }

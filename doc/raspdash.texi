@@ -507,6 +507,9 @@ Unicode symbols only (@pxref{Fonts}).  Default: @samp{"nerd"}.
 @item cache_dir
 Where fetched data is kept between runs.  Default:
 @file{$XDG_CACHE_HOME/raspdash}, that is @file{~/.cache/raspdash}.
+Only absolute values of @env{XDG_CACHE_HOME} and @env{HOME} are used.
+Choose a directory you control, with no symbolic links in its path.
+Cache entries must be regular files.  New entries have mode 0600.
 Deleting the directory makes every source fetch again at the next start.
 @item clock_format
 The header clock, as a @code{std::format} chrono specification such as
@@ -585,6 +588,8 @@ Drawing helpers: UTF-8 text, frames, gauges, icons, the Braille canvas.
 A small libcurl wrapper.
 @item src/config.cpp
 The configuration file.
+@item src/files.cpp
+Regular file reads and atomic replacement for credentials and cache data.
 @item src/util.cpp
 Times, time zones and strings.
 @item src/@var{screen}.cpp
@@ -779,8 +784,9 @@ other file sees it with @code{TOML_HEADER_ONLY=0}.
 
 @file{tests/check.hpp} provides @code{CHECK (@var{condition})}, which
 reports the file and line of a failing check, @code{check::data}, which
-reads a fixture from @file{tests/data} through @env{srcdir} (so VPATH
-builds work), and @code{check::run}, which turns an escaped exception
+reads a fixture by name from the @file{data} directory next to the
+header using the compiler's @code{__FILE__} path, and @code{check::run},
+which turns an escaped exception
 into exit status 99 (a hard error for Automake).  A test exits with 77
 to be reported as skipped.
 

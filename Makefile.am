@@ -28,6 +28,7 @@ noinst_LIBRARIES = libraspdash.a
 libraspdash_a_SOURCES = \
 	src/app.cpp src/app.hpp \
 	src/config.cpp src/config.hpp \
+	src/files.cpp src/files.hpp \
 	src/http.cpp src/http.hpp \
 	src/modules.hpp \
 	src/screen.hpp \
@@ -60,6 +61,7 @@ doc_raspdash_TEXINFOS = \
 	doc/xmr.texi
 
 check_PROGRAMS = \
+	tests/test_files \
 	tests/test_util \
 	tests/test_timetable \
 	tests/test_machines \
@@ -70,7 +72,7 @@ check_PROGRAMS = \
 	tests/test_uptime \
 	tests/test_xmr
 TESTS = $(check_PROGRAMS)
-AM_TESTS_ENVIRONMENT = srcdir='$(srcdir)'; export srcdir;
+tests_test_files_SOURCES = tests/test_files.cpp tests/check.hpp
 tests_test_util_SOURCES = tests/test_util.cpp tests/check.hpp
 tests_test_timetable_SOURCES = tests/test_timetable.cpp tests/check.hpp
 tests_test_machines_SOURCES = tests/test_machines.cpp tests/check.hpp

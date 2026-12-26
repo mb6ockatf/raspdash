@@ -217,6 +217,15 @@ is not restricted always gets the current script through @samp{sh -s}.
 @node Router credentials
 @section Router credentials
 
+The @code{keenetic} collector uses HTTPS for bare host names and IP
+addresses.  Set @code{address} to a name or IP address covered by the
+router's certificate and ensure the Pi trusts its issuer.  A port may
+be included, as in @samp{router.example.org:8443}.  The collector
+does not follow redirects or fall back to HTTP.  For an older router
+that only supports HTTP, you can explicitly set
+@code{address = "http://192.168.1.1"}.  This exposes the session cookie
+and router data to anyone able to observe the connection.
+
 The @code{keenetic} collector needs the router's web login.  Create
 @file{secrets/keenetic.toml} (ignored by git) and make it readable only
 by you:

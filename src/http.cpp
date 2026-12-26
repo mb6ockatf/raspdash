@@ -115,7 +115,7 @@ perform (const Request &req)
     char errbuf[CURL_ERROR_SIZE] = "";
     curl_easy_setopt (c, CURLOPT_URL, req.url.c_str ());
     curl_easy_setopt (c, CURLOPT_USERAGENT, user_agent_.c_str ());
-    curl_easy_setopt (c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt (c, CURLOPT_FOLLOWLOCATION, req.follow_redirects ? 1L : 0L);
     curl_easy_setopt (c, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt (c, CURLOPT_TIMEOUT, static_cast<long> (req.timeout.count ()));
     curl_easy_setopt (c, CURLOPT_CONNECTTIMEOUT, 10L);

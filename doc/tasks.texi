@@ -92,7 +92,9 @@ to open it with @command{xdg-open}.  Sign in, and if Google says
 @samp{Go to raspdash (unsafe)}: you are the developer of this app.
 Allow read access to Google Tasks.  The browser comes back to
 @command{raspdash-auth}, which writes @file{secrets/google_token.json}
-with mode 0600 and exits.
+with mode 0600 and exits.  Use separate regular files for the client
+secret and token.  Keep them in a directory you control.  Neither path
+may contain symbolic links.
 
 Then copy the token to the Pi, next to the Pi's @file{config.toml}:
 

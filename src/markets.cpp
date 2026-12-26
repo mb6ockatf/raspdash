@@ -1203,11 +1203,19 @@ private:
                 return;
             }
 
-        const std::vector<Point> &points = cs.result->points;
-        const std::vector<Point> &history = cs.result->history;
-        Statistics stats = statistics (points);
+        const Result &result = *cs.result;
+        Statistics stats = statistics (result.points);
         int decimals = chart.decimals >= 0 ? chart.decimals : auto_decimals (stats.last);
+        draw_price (in, stats, decimals, cs, now);
+        draw_changes (in, changes);
+        draw_details (in, stats, decimals, chart.range);
+        draw_plot (in, result, stats, chart.range, color);
+    }
 
+    static void
+    draw_price (const tui::Rect &in, const Statistics &stats, int decimals,
+                const ChartState &cs, util::TimePoint now)
+    {
         double change = stats.last - stats.open;
         bool rising = change >= 0;
         int column = in.x + 1;
@@ -1231,7 +1239,12 @@ private:
         int right_width = tui::width (right);
         if (in.right () - right_width - 1 > column + 2)
             tui::put (in.y, in.right () - right_width - 1, right, tui::attr (right_role));
+    }
 
+    static void
+    draw_changes (const tui::Rect &in,
+                  const std::vector<std::pair<std::string, std::optional<double>>> &changes)
+    {
         std::vector<std::pair<std::string, tui::Role>> change_items;
         for (const auto &[label, value] : changes)
             change_items.emplace_back (std::format ("{} {}", label,
@@ -1239,14 +1252,12 @@ private:
                                                     : std::string ("—")),
                                        !value ? tui::DIM : *value >= 0 ? tui::GOOD : tui::BAD);
         put_items (in.y + 1, in.x + 1, in.right () - 1, change_items);
+    }
 
-        std::vector<Point> fast;
-        std::vector<Point> slow;
-        if (options_.averages)
-            {
-                fast = moving_average (history, chart.range.fast_average);
-                slow = moving_average (history, chart.range.slow_average);
-            }
+    void
+    draw_details (const tui::Rect &in, const Statistics &stats, int decimals,
+                  const Range &range) const
+    {
         std::vector<std::pair<std::string, tui::Role>> details =
         {
             {std::format ("open {}", format_price (stats.open, decimals)), tui::DIM},
@@ -1257,31 +1268,44 @@ private:
         };
         if (options_.averages)
             {
-                details.emplace_back (std::format ("MA{} ━", format_hours (chart.range.fast_average)),
+                details.emplace_back (std::format ("MA{} ━", format_hours (range.fast_average)),
                                       tui::PLOT_WHITE);
-                details.emplace_back (std::format ("MA{} ━", format_hours (chart.range.slow_average)),
+                details.emplace_back (std::format ("MA{} ━", format_hours (range.slow_average)),
                                       tui::PLOT_MAGENTA);
             }
         put_items (in.y + 2, in.x + 1, in.right () - 1, details);
+    }
+
+    void
+    draw_plot (const tui::Rect &in, const Result &result, const Statistics &stats,
+               const Range &range, tui::Role color) const
+    {
+        std::vector<Point> fast;
+        std::vector<Point> slow;
+        if (options_.averages)
+            {
+                fast = moving_average (result.history, range.fast_average);
+                slow = moving_average (result.history, range.slow_average);
+            }
 
         double low = stats.low;
         double high = stats.high;
         minutes size{0};
         std::vector<Candle> candles;
-        util::TimePoint end = points.back ().t;
-        util::TimePoint start = end - chart.range.length;
+        util::TimePoint end = result.points.back ().t;
+        util::TimePoint start = end - range.length;
         if (options_.candles)
             {
                 int estimated_width = std::max (8, in.w - 10);
-                size = candle_size (chart.range.length, estimated_width / 2);
-                candles = make_candles (points, size, tz_);
+                size = candle_size (range.length, estimated_width / 2);
+                candles = make_candles (result.points, size, tz_);
                 for (const Candle &candle : candles)
                     {
                         low = std::min (low, candle.low);
                         high = std::max (high, candle.high);
                     }
                 end = candles.back ().start + size;
-                start = end - chart.range.length;
+                start = end - range.length;
             }
         for (const std::vector<Point> *average :
                 {
@@ -1317,10 +1341,10 @@ private:
         else
             {
                 tui::Braille price_canvas (plot->width, plot->height);
-                trace_line (price_canvas, *plot, points, close_of);
+                trace_line (price_canvas, *plot, result.points, close_of);
                 price_canvas.draw (plot->top, plot->left, tui::attr (color));
             }
-        draw_time_axis (*plot, in.right (), chart.range.span, tz_);
+        draw_time_axis (*plot, in.right (), range.span, tz_);
     }
 
     MarketsSource &src_;

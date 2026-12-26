@@ -44,6 +44,8 @@ jobs:
             libncurses-dev libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
       - name: Bootstrap and configure
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git rev-parse --show-toplevel
           ./bootstrap
           ./configure
       - uses: github/codeql-action/init@v4
@@ -51,6 +53,7 @@ jobs:
           languages: c-cpp
           build-mode: manual
           queries: security-and-quality
+          trap-caching: false
       # An empty TESTS builds the test programs without running them.
       - name: Build
         run: make -j"$(nproc)" check TESTS=
